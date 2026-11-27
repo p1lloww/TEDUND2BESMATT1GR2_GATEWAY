@@ -1,0 +1,113 @@
+# API Gateway (INF-02): the only door of the front-end. Same port and paths of the monolith (D51), so the
+# front-end of the 1st unit works without any change.
+#
+#   front ──▶ gateway :8080 ──▶ (Eureka: where is the service?) ──▶ service
+#
+# Order of evaluation: lower "order" first. 1) /internal/** is refused; 2) the sagas go to the orchestrator
+# (D46); 3) the rest by prefix to each service. A path in no route gets 404: only what is listed is public.
+
+server:
+  port: ${PORT:8080}
+
+spring:
+  application:
+    name: gateway
+  config:
+    import: optional:file:.env[.properties]
+  cloud:
+    gateway:
+      server:
+        webflux:
+          # CORS of the monolith (RNF011), now only here: the services send no CORS header.
+          globalcors:
+            # Also answers the preflight (OPTIONS) of paths no route takes.
+            add-to-simple-url-handler-mapping: true
+            cors-configurations:
+              '[/**]':
+                allowed-origins: ${SCEA_FRONT_ORIGIN:http://localhost:4200}
+                allowed-methods: GET, POST, PUT, PATCH, DELETE, OPTIONS
+                allowed-headers: Authorization, Content-Type
+                exposed-headers: WWW-Authenticate
+                allow-credentials: false
+                max-age: 3600
+
+          routes:
+            # ---------------------------------------------------------------- 1) never public
+            # The /internal routes are for service to service calls (D47). No route below would take them,
+            # but this one makes the rule explicit and answers 404 without calling anyone.
+            - id: internal-blocked
+              uri: no://op
+              order: -20
+              predicates:
+                - Path=/internal/**
+              filters:
+                - SetStatus=404
+
+            # ---------------------------------------------------------------- 2) sagas → orchestrator (D46)
+            # Changes in two services at once. Evaluated before the generic routes of the same paths.
+            - id: saga-register-professor
+              uri: lb://orchestrator
+              order: -10
+              predicates:
+                - Path=/professors
+                - Method=POST
+            - id: saga-update-professor
+              uri: lb://orchestrator
+              order: -10
+              predicates:
+                - Path=/professors/{id}
+                - Method=PUT
+            - id: saga-deactivate-professor
+              uri: lb://orchestrator
+              order: -10
+              predicates:
+                - Path=/professors/{id}/deactivate
+                - Method=PATCH
+            - id: saga-install-software
+              uri: lb://orchestrator
+              order: -10
+              predicates:
+                - Path=/software-requests/{id}/install
+                - Method=PATCH
+
+            # ---------------------------------------------------------------- 3) one service each
+            - id: academic
+              uri: lb://academic-service
+              predicates:
+                - Path=/institutions/**,/academic-centers/**,/courses/**,/shifts/**,/professors/**,/academic-reports/**
+            - id: identity
+              uri: lb://identity-service
+              predicates:
+                - Path=/auth/**,/accounts/**
+            - id: spaces
+              uri: lb://spaces-service
+              predicates:
+                - Path=/spaces/**,/computer-types/**
+            - id: requests
+              uri: lb://requests-service
+              predicates:
+                - Path=/reservations/**,/software-requests/**,/my-requests/**,/request-reports/**
+            - id: audit
+              uri: lb://audit-service
+              predicates:
+                - Path=/audit-logs/**
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+    # Finds a service that just started in ~5 s instead of the default 30 s.
+    registry-fetch-interval-seconds: 5
+  instance:
+    hostname: localhost
+    # Heartbeat every 5 s; removed from the registry ~20 s after stopping without notice (INF-01).
+    lease-renewal-interval-in-seconds: 5
+    lease-expiration-duration-in-seconds: 10
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # Only /actuator/health, for the start scripts (INF-05). Not /actuator/gateway: it also creates and
+        # deletes routes, and port 8080 is open to the browser.
+        include: health
