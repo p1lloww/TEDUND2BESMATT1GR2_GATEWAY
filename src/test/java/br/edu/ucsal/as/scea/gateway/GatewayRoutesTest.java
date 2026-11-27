@@ -2,19 +2,10 @@ package br.edu.ucsal.as.scea.gateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.sun.net.httpserver.HttpServer;
-import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -26,21 +17,14 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /**
- * The routes of the gateway (INF-02) against fake services: each one is a small HTTP server that answers
- * with its own name, the method, the path and what it received. Instead of the Eureka, the addresses come
- * from a fixed list ({@code spring.cloud.discovery.client.simple}), so the {@code lb://} routes resolve
- * exactly as in production. The audit-service is left out on purpose: a service that is not up.
+ * The routes of the gateway (INF-02) against the {@link FakeServices}, always with a valid token (the token
+ * check is in {@link TokenCheckFilterTest}). The audit-service is left out on purpose: a service that is not up.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = {
         "eureka.client.enabled=false",
+        "scea.jwt.secret=" + FakeServices.SECRET,
         "spring.cloud.gateway.server.webflux.globalcors.cors-configurations.[/**].allowed-origins=http://localhost:4200"})
 class GatewayRoutesTest {
-
-    private static final List<String> SERVICES =
-            List.of("academic-service", "identity-service", "spaces-service", "requests-service", "orchestrator");
-
-    private static final Map<String, HttpServer> FAKES = new ConcurrentHashMap<>();
-    private static final AtomicInteger CALLS = new AtomicInteger();
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -48,22 +32,13 @@ class GatewayRoutesTest {
     private int port;
 
     @DynamicPropertySource
-    static void services(DynamicPropertyRegistry registry) throws IOException {
-        for (String service : SERVICES) {
-            HttpServer fake = FAKES.computeIfAbsent(service, GatewayRoutesTest::fake);
-            registry.add("spring.cloud.discovery.client.simple.instances." + service + "[0].uri",
-                    () -> "http://localhost:" + fake.getAddress().getPort());
-        }
-    }
-
-    @AfterAll
-    static void stopFakes() {
-        FAKES.values().forEach(fake -> fake.stop(0));
+    static void services(DynamicPropertyRegistry registry) {
+        FakeServices.register(registry, FakeServices.NAMES);
     }
 
     @BeforeEach
     void resetCalls() {
-        CALLS.set(0);
+        FakeServices.reset();
     }
 
     @ParameterizedTest(name = "{0} {1} → {2}")
@@ -114,7 +89,7 @@ class GatewayRoutesTest {
     void internalRoutesAreNeverPublic(String path) throws Exception {
         assertThat(send("GET", path, null).statusCode()).isEqualTo(404);
         assertThat(send("POST", path, "{}").statusCode()).isEqualTo(404);
-        assertThat(CALLS).hasValue(0);
+        assertThat(FakeServices.CALLS).hasValue(0);
     }
 
     /** Only what is listed is public: a path of no route never reaches a service. */
@@ -122,21 +97,22 @@ class GatewayRoutesTest {
     void unknownPathGets404() throws Exception {
         assertThat(send("GET", "/actuator/gateway/routes", null).statusCode()).isEqualTo(404);
         assertThat(send("GET", "/admin-debug", null).statusCode()).isEqualTo(404);
-        assertThat(CALLS).hasValue(0);
+        assertThat(FakeServices.CALLS).hasValue(0);
     }
 
     /** The token and the body reach the service untouched: each service still checks the token. */
     @Test
     void tokenAndBodyReachTheService() throws Exception {
-        HttpRequest request = HttpRequest.newBuilder(uri("/auth/login"))
-                .header("Authorization", "Bearer abc.def.ghi")
+        String token = FakeServices.validToken();
+        HttpRequest request = HttpRequest.newBuilder(uri("/accounts/1"))
+                .header("Authorization", "Bearer " + token)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"email\":\"joao@ucsal.br\"}"))
                 .build();
 
         HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
 
-        assertThat(response.headers().firstValue("X-Received-Authorization")).hasValue("Bearer abc.def.ghi");
+        assertThat(response.headers().firstValue("X-Received-Authorization")).hasValue("Bearer " + token);
         assertThat(response.headers().firstValue("X-Received-Body")).hasValue("{\"email\":\"joao@ucsal.br\"}");
     }
 
@@ -156,7 +132,7 @@ class GatewayRoutesTest {
         assertThat(response.headers().firstValue("Access-Control-Allow-Origin")).hasValue("http://localhost:4200");
         assertThat(response.headers().firstValue("Access-Control-Allow-Methods").orElseThrow()).contains("PATCH");
         assertThat(response.headers().firstValue("Access-Control-Max-Age")).hasValue("3600");
-        assertThat(CALLS).hasValue(0);
+        assertThat(FakeServices.CALLS).hasValue(0);
     }
 
     @Test
@@ -171,7 +147,8 @@ class GatewayRoutesTest {
     @Test
     void answerToTheFrontEndCarriesOneAllowOrigin() throws Exception {
         HttpRequest request = HttpRequest.newBuilder(uri("/institutions"))
-                .header("Origin", "http://localhost:4200").GET().build();
+                .header("Origin", "http://localhost:4200")
+                .header("Authorization", "Bearer " + FakeServices.validToken()).GET().build();
 
         HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
 
@@ -193,34 +170,12 @@ class GatewayRoutesTest {
     private HttpResponse<String> send(String method, String path, String body) throws Exception {
         HttpRequest.BodyPublisher publisher = body == null
                 ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body);
-        HttpRequest request = HttpRequest.newBuilder(uri(path)).method(method, publisher).build();
+        HttpRequest request = HttpRequest.newBuilder(uri(path)).method(method, publisher)
+                .header("Authorization", "Bearer " + FakeServices.validToken()).build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
     private URI uri(String path) {
         return URI.create("http://localhost:" + port + path);
-    }
-
-    /** A service that answers "<name> <method> <path?query>" and echoes the token and the body in headers. */
-    private static HttpServer fake(String name) {
-        try {
-            HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-            server.createContext("/", exchange -> {
-                CALLS.incrementAndGet();
-                String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-                String auth = exchange.getRequestHeaders().getFirst("Authorization");
-                exchange.getResponseHeaders().add("X-Received-Authorization", auth == null ? "" : auth);
-                exchange.getResponseHeaders().add("X-Received-Body", body);
-                byte[] answer = (name + " " + exchange.getRequestMethod() + " " + exchange.getRequestURI())
-                        .getBytes(StandardCharsets.UTF_8);
-                exchange.sendResponseHeaders(200, answer.length);
-                exchange.getResponseBody().write(answer);
-                exchange.close();
-            });
-            server.start();
-            return server;
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
     }
 }

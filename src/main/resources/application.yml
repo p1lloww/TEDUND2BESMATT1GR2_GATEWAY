@@ -92,6 +92,11 @@ spring:
               predicates:
                 - Path=/audit-logs/**
 
+scea:
+  # Same secret in every service: the identity-service signs, the gateway and the services check (D09, D49).
+  jwt:
+    secret: ${SCEA_JWT_SECRET:}
+
 eureka:
   client:
     service-url:
