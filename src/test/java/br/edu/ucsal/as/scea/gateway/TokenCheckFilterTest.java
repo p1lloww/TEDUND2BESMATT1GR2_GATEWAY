@@ -84,7 +84,7 @@ class TokenCheckFilterTest {
 
     @Test
     void notABearerTokenGets401() throws Exception {
-        assertThat(send(get("/institutions").header("Authorization", "Basic YWRtaW46YWRtaW4=")).statusCode()).isEqualTo(401);
+        assertThat(send(get("/institutions").header("Authorization", "Token not-a-bearer-scheme")).statusCode()).isEqualTo(401);
         assertThat(send(get("/institutions").header("Authorization", "Bearer não-é-um-jwt")).statusCode()).isEqualTo(401);
         assertThat(FakeServices.CALLS).hasValue(0);
         assertThat(FakeServices.SESSION_CHECKS).hasValue(0);
