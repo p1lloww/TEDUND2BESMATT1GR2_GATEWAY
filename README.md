@@ -49,6 +49,28 @@ aqui; os serviços não mandam cabeçalho de CORS. O log mostra cada decisão, p
 GET /institutions ──route 'academic' (lb://academic-service)──▶ http://localhost:8081/institutions
 ```
 
+## Front da 1ª unidade (FRO-01)
+
+O front Angular da 1ª unidade (`TEDUND1BESMATT1GR2_FRONT`, arquivado) roda **sem nenhuma mudança**: o
+`proxy.conf.json` dele já manda `/api` para `http://localhost:8080` tirando o prefixo, e este gateway responde nos
+mesmos caminhos do monólito.
+
+```bash
+# no TEDUND2BESMATT1GR2_ORCHESTRATOR: sobe os 8 serviços, a infraestrutura e o ng serve
+scripts/start.sh --front        # http://localhost:4200
+```
+
+Verificado em 28/11/2026 com o sistema inteiro no ar, pelo Chrome headless:
+
+- **Fluxo principal com os 3 perfis** (roteiro da 1ª unidade): administrador cadastra docentes pela saga (convite no
+  Mailpit), atribui o perfil Colaborador; os docentes definem a senha pelo link; o colaborador cadastra o laboratório;
+  o usuário consulta os espaços e reserva; o colaborador aprova; o usuário confirma a liberação; o administrador vê
+  a auditoria. 18 de 18 passos, sem erro no console.
+- **Software:** aprovar, reprovar e **concluir a instalação** pela tela (saga ORQ-05: requests → spaces → requests),
+  com o software no inventário do laboratório.
+- **Varredura:** 37 telas (administrador; colaborador e usuário; sem login), cada uma aberta e, nos relatórios,
+  gerada, sem nenhuma resposta 4xx/5xx do `/api`, sem alerta de erro e sem acesso negado indevido.
+
 ## Rodar
 
 Requer Java 21. O [discovery](https://github.com/p1lloww/TEDUND2BESMATT1GR2_DISCOVERY) precisa estar no ar.
