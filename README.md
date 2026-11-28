@@ -4,6 +4,9 @@ Parte da 2ª unidade do TED de Arquitetura de Software (UCSal, GR2): o SCEA (Sis
 Acadêmicos) passa de monólito modular a microsserviços com composição por orquestração. Visão geral, portas e
 os outros repositórios: [TEDUND2BESMATT1GR2_ORCHESTRATOR](https://github.com/p1lloww/TEDUND2BESMATT1GR2_ORCHESTRATOR).
 
+> **Subir o sistema inteiro** (os 8 projetos, a infraestrutura e o front, com um comando): veja o
+> [guia de execução](https://github.com/p1lloww/TEDUND2BESMATT1GR2_ORCHESTRATOR/blob/main/docs/GUIA_EXECUCAO.md).
+
 É a **única porta** do front-end para o sistema. Fica na porta **8080**, com os **mesmos caminhos do
 monólito**, então o front da 1ª unidade funciona sem nenhuma mudança: o proxy dele tira o `/api` e manda
 para `localhost:8080`.
